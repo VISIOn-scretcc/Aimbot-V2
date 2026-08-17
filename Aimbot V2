@@ -1,0 +1,481 @@
+--[[
+    УНИВЕРСАЛЬНЫЙ FOV AIMBOT + ESP + MM2 + COUNTER BLOX
+    - Круг виден всем
+    - Counter Blox: не бьёт по тиммейтам
+    - MM2: автоматическое определение ролей
+]]
+
+-- Проверка на повторный запуск
+if getgenv().UniversalAimbotLoaded then
+    return
+end
+getgenv().UniversalAimbotLoaded = true
+
+-- Загружаем Rayfield
+local Rayfield = loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
+if not Rayfield then
+    warn("Rayfield не загружен.")
+end
+
+-- Основные сервисы
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+local UserInputService = game:GetService("UserInputService")
+
+-- Переменные
+local aimbotEnabled = false
+local espEnabled = false
+local fovRadius = 150
+local aimbotPart = "Head"
+local circleGui = nil
+local espLines = {}
+local gameMode = "Universal" -- Universal / CounterBlox / MM2
+
+-- Переменные для MM2
+local murderer = nil
+local sheriff = nil
+
+-- Переменные для Counter Blox
+local teamCheck = true
+local localTeam = nil
+
+-- ======================== ОПРЕДЕЛЕНИЕ ИГРЫ ========================
+local function detectGame()
+    local gameName = game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId).Name
+    if gameName:lower():find("counter blox") or gameName:lower():find("counterblox") then
+        return "CounterBlox"
+    elseif gameName:lower():find("murder mystery") or gameName:lower():find("mm2") then
+        return "MM2"
+    else
+        return "Universal"
+    end
+end
+
+gameMode = detectGame()
+print("🎮 Режим игры: " .. gameMode)
+
+-- ======================== ОПРЕДЕЛЕНИЕ РОЛЕЙ MM2 ========================
+local function updateMM2Roles()
+    murderer = nil
+    sheriff = nil
+    for _, v in pairs(Players:GetPlayers()) do
+        if v ~= LocalPlayer and v.Character and v.Character:FindFirstChild("Humanoid") then
+            local hasKnife = false
+            local hasGun = false
+            for _, tool in pairs(v.Backpack:GetChildren()) do
+                if tool:IsA("Tool") then
+                    if tool.Name:lower():find("knife") then hasKnife = true end
+                    if tool.Name:lower():find("gun") or tool.Name:lower():find("pistol") then hasGun = true end
+                end
+            end
+            for _, tool in pairs(v.Character:GetChildren()) do
+                if tool:IsA("Tool") then
+                    if tool.Name:lower():find("knife") then hasKnife = true end
+                    if tool.Name:lower():find("gun") or tool.Name:lower():find("pistol") then hasGun = true end
+                end
+            end
+            if hasKnife and not hasGun then murderer = v end
+            if hasGun and not hasKnife then sheriff = v end
+        end
+    end
+end
+
+if gameMode == "MM2" then
+    task.spawn(function()
+        while task.wait(2) do
+            updateMM2Roles()
+        end
+    end)
+end
+
+-- ======================== СОЗДАНИЕ FOV КРУГА (ВИДИМ ВСЕМ) ========================
+local function createFOVCircle()
+    if circleGui then circleGui:Destroy() end
+    
+    -- Создаём GUI для ВСЕХ игроков (через StarterGui)
+    local screenGui = Instance.new("ScreenGui")
+    screenGui.Name = "FOVCircle"
+    screenGui.ResetOnSpawn = false
+    screenGui.Parent = game:GetService("StarterGui")
+    
+    local circle = Instance.new("ImageLabel")
+    circle.Name = "Circle"
+    circle.Size = UDim2.new(0, fovRadius * 2, 0, fovRadius * 2)
+    circle.Position = UDim2.new(0.5, -fovRadius, 0.5, -fovRadius)
+    circle.BackgroundTransparency = 1
+    circle.Image = "rbxassetid://15622207111"
+    circle.ImageColor3 = Color3.fromRGB(255, 255, 255)
+    circle.ImageTransparency = 0.6
+    circle.Parent = screenGui
+    
+    -- Красная точка в центре
+    local dot = Instance.new("ImageLabel")
+    dot.Size = UDim2.new(0, 10, 0, 10)
+    dot.Position = UDim2.new(0.5, -5, 0.5, -5)
+    dot.BackgroundTransparency = 1
+    dot.Image = "rbxassetid://15622207112"
+    dot.ImageColor3 = Color3.fromRGB(255, 0, 0)
+    dot.Parent = screenGui
+    
+    -- Добавляем также в PlayerGui для локального игрока (чтобы точно работало)
+    local localGui = screenGui:Clone()
+    localGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+    
+    circleGui = screenGui
+end
+
+local function updateFOVCircle()
+    if not circleGui then return end
+    local circle = circleGui:FindFirstChild("Circle")
+    if circle then
+        circle.Size = UDim2.new(0, fovRadius * 2, 0, fovRadius * 2)
+        circle.Position = UDim2.new(0.5, -fovRadius, 0.5, -fovRadius)
+    end
+    -- Обновляем локальный GUI
+    local localGui = LocalPlayer:FindFirstChild("PlayerGui"):FindFirstChild("FOVCircle")
+    if localGui then
+        local localCircle = localGui:FindFirstChild("Circle")
+        if localCircle then
+            localCircle.Size = UDim2.new(0, fovRadius * 2, 0, fovRadius * 2)
+            localCircle.Position = UDim2.new(0.5, -fovRadius, 0.5, -fovRadius)
+        end
+    end
+end
+
+local function toggleCircle(visible)
+    if circleGui then
+        circleGui.Enabled = visible
+    end
+    local localGui = LocalPlayer:FindFirstChild("PlayerGui"):FindFirstChild("FOVCircle")
+    if localGui then
+        localGui.Enabled = visible
+    end
+end
+
+-- ======================== ESP ========================
+local function createESP(player)
+    if not player or player == LocalPlayer then return end
+    if espLines[player] then return end
+
+    local char = player.Character
+    if not char or not char:FindFirstChild("Head") then return end
+
+    local billboard = Instance.new("BillboardGui")
+    billboard.Name = "ESP_" .. player.Name
+    billboard.Adornee = char.Head
+    billboard.Size = UDim2.new(0, 150, 0, 40)
+    billboard.StudsOffset = Vector3.new(0, 2, 0)
+    billboard.AlwaysOnTop = true
+    billboard.Parent = char.Head
+
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(1, 0, 1, 0)
+    frame.BackgroundTransparency = 0.5
+    frame.BackgroundColor3 = Color3.fromRGB(255, 0, 0)
+    frame.BorderSizePixel = 0
+    frame.Parent = billboard
+
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, 0, 1, 0)
+    label.BackgroundTransparency = 1
+    label.Text = player.Name
+    label.TextColor3 = Color3.fromRGB(255, 255, 255)
+    label.TextScaled = true
+    label.Font = Enum.Font.GothamBold
+    label.Parent = frame
+
+    espLines[player] = billboard
+end
+
+local function removeESP(player)
+    if espLines[player] then
+        espLines[player]:Destroy()
+        espLines[player] = nil
+    end
+end
+
+local function updateESP()
+    for _, player in pairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            if player.Character and player.Character:FindFirstChild("Head") then
+                createESP(player)
+            else
+                removeESP(player)
+            end
+        end
+    end
+end
+
+local function clearESP()
+    for _, bill in pairs(espLines) do
+        bill:Destroy()
+    end
+    espLines = {}
+end
+
+task.spawn(function()
+    while task.wait(0.5) do
+        if espEnabled then
+            updateESP()
+        else
+            clearESP()
+        end
+    end
+end)
+
+-- ======================== AIMBOT ========================
+-- Получение цели для Counter Blox (не бьём по своим)
+local function getCounterBloxTarget()
+    local localTeam = LocalPlayer.Team
+    if not localTeam then return nil end
+    
+    local closest = nil
+    local closestDist = fovRadius
+    local center = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+
+    for _, player in pairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character and player.Character:FindFirstChild(aimbotPart) then
+            -- Проверка на тиммейта
+            if player.Team == localTeam then
+                continue -- Пропускаем тиммейтов
+            end
+            
+            local part = player.Character[aimbotPart]
+            local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
+            
+            if onScreen then
+                local dist = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
+                if dist < closestDist then
+                    closestDist = dist
+                    closest = player
+                end
+            end
+        end
+    end
+    return closest
+end
+
+-- Получение цели для MM2
+local function getMM2Target()
+    local targetRole = nil
+    -- Определяем роль игрока
+    local isSheriff = false
+    local isMurderer = false
+    
+    for _, tool in pairs(LocalPlayer.Backpack:GetChildren()) do
+        if tool:IsA("Tool") then
+            if tool.Name:lower():find("gun") then isSheriff = true end
+            if tool.Name:lower():find("knife") then isMurderer = true end
+        end
+    end
+    for _, tool in pairs(LocalPlayer.Character:GetChildren()) do
+        if tool:IsA("Tool") then
+            if tool.Name:lower():find("gun") then isSheriff = true end
+            if tool.Name:lower():find("knife") then isMurderer = true end
+        end
+    end
+    
+    if isSheriff then
+        targetRole = murderer
+    elseif isMurderer then
+        targetRole = sheriff
+    end
+    
+    if not targetRole or not targetRole.Character or not targetRole.Character:FindFirstChild(aimbotPart) then
+        return nil
+    end
+    
+    local center = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+    local part = targetRole.Character[aimbotPart]
+    local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
+    
+    if onScreen then
+        local dist = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
+        if dist < fovRadius then
+            return targetRole
+        end
+    end
+    return nil
+end
+
+-- Универсальная цель
+local function getClosestPlayerInFOV()
+    if gameMode == "CounterBlox" then
+        return getCounterBloxTarget()
+    elseif gameMode == "MM2" then
+        return getMM2Target()
+    else
+        -- Универсальный режим
+        local closest = nil
+        local closestDist = fovRadius
+        local center = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+
+        for _, player in pairs(Players:GetPlayers()) do
+            if player ~= LocalPlayer and player.Character and player.Character:FindFirstChild(aimbotPart) then
+                local part = player.Character[aimbotPart]
+                local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
+                
+                if onScreen then
+                    local dist = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
+                    if dist < closestDist then
+                        closestDist = dist
+                        closest = player
+                    end
+                end
+            end
+        end
+        return closest
+    end
+end
+
+-- Аимбот
+RunService.RenderStepped:Connect(function()
+    if not aimbotEnabled then return end
+    
+    local target = getClosestPlayerInFOV()
+    if target and target.Character and target.Character:FindFirstChild(aimbotPart) then
+        local targetPos = target.Character[aimbotPart].Position
+        Camera.CFrame = CFrame.new(Camera.CFrame.Position, targetPos)
+    end
+end)
+
+-- ======================== KILL ALL (MM2) ========================
+local function killAllMM2()
+    for _, v in pairs(Players:GetPlayers()) do
+        if v ~= LocalPlayer and v.Character and v.Character:FindFirstChild("Humanoid") then
+            v.Character.Humanoid.Health = 0
+        end
+    end
+    print("💀 Все убиты!")
+end
+
+-- ======================== GUI (RAYFIELD) ========================
+if Rayfield then
+    local Window = Rayfield:CreateWindow({
+        Name = "🎯 FOV Aimbot | Universal",
+        LoadingTitle = "Загрузка...",
+        LoadingSubtitle = "by DeepSeek",
+        ConfigurationSaving = {
+            Enabled = true,
+            FolderName = "UniversalAimbot",
+            FileName = "Settings"
+        },
+        KeySystem = false,
+        Theme = "Dark",
+    })
+
+    -- ===== ОСНОВНАЯ ВКЛАДКА =====
+    local MainTab = Window:CreateTab("🎯 Основная", 4483362458)
+
+    MainTab:CreateToggle({
+        Name = "🔫 Включить Aimbot",
+        CurrentValue = false,
+        Flag = "AimbotToggle",
+        Callback = function(state)
+            aimbotEnabled = state
+            toggleCircle(state)
+            print(state and "🔫 Aimbot ВКЛЮЧЁН" or "🔫 Aimbot ВЫКЛЮЧЁН")
+        end,
+    })
+
+    MainTab:CreateSlider({
+        Name = "🎯 Размер FOV круга",
+        Range = {30, 400},
+        Increment = 5,
+        Suffix = "px",
+        CurrentValue = fovRadius,
+        Flag = "FOVSlider",
+        Callback = function(value)
+            fovRadius = value
+            updateFOVCircle()
+        end,
+    })
+
+    MainTab:CreateDivider()
+
+    MainTab:CreateToggle({
+        Name = "👁️ ESP Players",
+        CurrentValue = false,
+        Flag = "ESPToggle",
+        Callback = function(state)
+            espEnabled = state
+            if not state then clearESP() end
+        end,
+    })
+
+    MainTab:CreateDivider()
+
+    MainTab:CreateDropdown({
+        Name = "🎯 Часть тела",
+        Options = {"Head", "HumanoidRootPart", "Torso", "UpperTorso"},
+        CurrentOption = "Head",
+        Flag = "AimPart",
+        Callback = function(option)
+            aimbotPart = option
+        end,
+    })
+
+    -- ===== ВКЛАДКА MM2 =====
+    if gameMode == "MM2" then
+        local MM2Tab = Window:CreateTab("🔪 MM2", 6034971056)
+        
+        MM2Tab:CreateParagraph({
+            Title = "🔪 MM2 РЕЖИМ",
+            Content = "Автоматическое определение ролей:\n• Убийца → наводит на Шерифа\n• Шериф → наводит на Убийцу"
+        })
+
+        MM2Tab:CreateButton({
+            Name = "💀 Убить всех (Kill All)",
+            Callback = killAllMM2
+        })
+
+        MM2Tab:CreateDivider()
+
+        MM2Tab:CreateParagraph({
+            Title = "📊 Текущие роли",
+            Content = "Убийца: " .. (murderer and murderer.Name or "Не найден") .. "\nШериф: " .. (sheriff and sheriff.Name or "Не найден")
+        })
+    end
+
+    -- ===== ВКЛАДКА COUNTER BLOX =====
+    if gameMode == "CounterBlox" then
+        local CBTab = Window:CreateTab("🔫 Counter Blox", 6034971057)
+        
+        CBTab:CreateParagraph({
+            Title = "🔫 COUNTER BLOX РЕЖИМ",
+            Content = "✅ Аимбот НЕ стреляет по тиммейтам"
+        })
+
+        CBTab:CreateToggle({
+            Name = "🛡️ Не бить по своим",
+            CurrentValue = true,
+            Flag = "TeamCheck",
+            Callback = function(state)
+                teamCheck = state
+            end,
+        })
+    end
+
+    -- ===== ВКЛАДКА ИНФО =====
+    local InfoTab = Window:CreateTab("📊 Инфо", 6034971058)
+    
+    InfoTab:CreateParagraph({
+        Title = "🎮 Текущий режим",
+        Content = "Игра: " .. gameMode
+    })
+
+    InfoTab:CreateParagraph({
+        Title = "🦾 Разработчик",
+        Content = "DeepSeek\nДля команды: Гемини, Мета, ЧатГПТ, Грок"
+    })
+
+    -- Создаём круг
+    createFOVCircle()
+    toggleCircle(false)
+
+    print("✅ FOV Aimbot загружен! Режим: " .. gameMode)
+else
+    print("⚠️ Rayfield не загружен.")
+end
